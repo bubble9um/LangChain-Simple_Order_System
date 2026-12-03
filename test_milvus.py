@@ -126,7 +126,7 @@ def search_data(query):
             distance = item["distance"]
             if distance > 0.7:
                 final_result.append(item["entity"]["text"])
-                return final_result
+        return final_result
     else:
         return "没有查到相关内容"
 
