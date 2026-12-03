@@ -9,18 +9,14 @@
 6. 配送服务（拓展）
 """
 
-import asyncio
-import sys
-import os
-import time
-import pymysql
+import os, sys, time, pymysql, asyncio, json
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
 from langgraph.checkpoint.memory import InMemorySaver
 from pathlib import Path
 from dotenv import load_dotenv
 from langchain.tools import tool
-from langchain.messages import HumanMessage, AIMessage, SystemMessage
+from langchain.messages import HumanMessage, AIMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel, Field
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from utils.milvus_utils import get_embedding, get_client
@@ -218,6 +214,7 @@ async def test_agent():
     #     },
     #     config=cfg,
     # )
+    # print(result1["messages"][-1].content)
     # print_info(result1)
     #
     # result2 = agent.invoke(
@@ -228,6 +225,7 @@ async def test_agent():
     #     },
     #     config=cfg,
     # )
+    # print(result2["messages"][-1].content)
     # print_info(result2)
 
     """规划路线导航"""
@@ -259,20 +257,29 @@ def print_info(result):
 
     for msg in result["messages"]:
         if isinstance(msg, AIMessage):
-            model_calls = model_calls + 1
+            model_calls = model_calls + 1  # 每遇到一个AIMessage，模型调用次数加1
 
-            usage = msg.usage_metadata or {}
+            # 获取消息的元数据，包含token使用信息
+            usage = (
+                msg.usage_metadata or {}
+            )  # usage_metadata={'input_tokens': 541, 'output_tokens': 18, 'total_tokens': 559,
+
+            # 从元数据中提取输入、输出和总token数，如果不存在则默认为0
             inputs_tokens = usage.get("input_tokens", 0)
             output_tokens = usage.get("output_tokens", 0)
             current_tokens = usage.get("total_tokens", 0)
 
+            # 累加token统计
             total_input_tokens += inputs_tokens
             total_output_tokens += output_tokens
             total_tokens += current_tokens
+
+            # 打印当前模型调用和token消耗情况
             print(
                 f"模型调用了{model_calls}次，总共消耗了{total_tokens}个token，其中输入了{total_input_tokens}个token，输出了{total_output_tokens}个token"
             )
 
+            # 如果消息包含工具调用，打印工具调用信息
             if msg.tool_calls:
                 print(f"调用了工具：{msg.tool_calls}")
 
@@ -282,5 +289,37 @@ def print_info(result):
     )
 
 
+# 实现流式输出
+async def stream_response(user_query: str, session_id):
+    """
+    接收来自用户的需求，调用 agent 实现流式输出
+    :param user_query: 用户的问题
+    :param session_id: 会话id
+    :return:
+    """
+    agent = await get_agent()
+    current_date = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+    cfg = {"configurable": {"thread_id": session_id}}
+    async for chunk in agent.astream(
+        {
+            "messages": [
+                SystemMessage(f"当前时间为：{current_date}"),
+                HumanMessage(user_query),
+            ]
+        },
+        config=cfg,
+        stream_mode="messages",
+    ):
+        messages = chunk[0]
+        if type(messages) == ToolMessage:
+            continue
+        # print(messages.content, end="", flush=True)
+        payload_str = json.dumps(
+            {"content": messages.content, "type": "token"}, ensure_ascii=False
+        )
+        yield f"data: {payload_str}\n\n"
+
+
 if __name__ == "__main__":
-    asyncio.run(test_agent())
+    # asyncio.run(test_agent())
+    asyncio.run(stream_response("你们这有什么特色菜可推荐", "session_001"))

@@ -65,3 +65,15 @@ Mivlus的数据模型是层级嵌套的：Database -> Collection -> Partition ->
 - 保持一致性。集合中的所有向量必须使用相同的度量标准。不得在单个索引中混合使用不同度量标准，且无法对不同度量标准下的评分进行有意义的比较。
 
 
+## 三、Agent的观测平台
+langsmith
+
+## 四、SQLALchemy操作MySQL数据库
+SQLALchemy也是python中操作mysql数据库的框架，支持直接使用SQL，也支持ORM(对象关系映射)方式操作数据库
+
+```uv add sqlalchemy pymysql```
+
+> 连接的字符串格式：数据库类型+驱动://用户名:密码@IP地址:端口号/数据库名称?charset=utf8mb4
+engine = create_engine(
+    "mysql+pymysql://root:123456@localhost:3306/menu?charset=utf8mb4",
+)
