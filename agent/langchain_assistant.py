@@ -20,6 +20,7 @@ from langchain.messages import HumanMessage, AIMessage, SystemMessage, ToolMessa
 from pydantic import BaseModel, Field
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from utils.milvus_utils import get_embedding, get_client
+from sqlalchemy import create_engine, text
 
 load_dotenv()
 ROOT_PATH = Path(__file__).resolve().parent.parent  # 获取项目根目录
@@ -28,21 +29,18 @@ sys.path.insert(0, str(ROOT_PATH))
 agent = None
 _mcp_tools = None
 
+_engine = create_engine(
+    "mysql+pymysql://root:123456@localhost:3306/menu?charset=utf8mb4"
+)
+
 
 # 从数据库中获取餐厅的特色菜
 @tool
 def search_featured_dish():
     """搜索餐厅中的特色菜"""
-    with pymysql.connect(
-        host=os.getenv("MYSQL_HOST"),
-        user=os.getenv("MYSQL_USER"),
-        password=os.getenv("MYSQL_PASSWORD"),
-        database=os.getenv("MYSQL_DATABASE"),
-        charset=os.getenv("MYSQL_CHARSET"),
-        port=int(os.getenv("MYSQL_PORT")),
-    ) as conn:
-        cursor = conn.cursor()
-        cursor.execute("""
+    global _engine
+    with _engine.connect() as conn:
+        result = conn.execute(text("""
                        SELECT 
                            dish_name as `菜品名称`,
                            price as `价格`, 
@@ -55,9 +53,8 @@ def search_featured_dish():
                            is_vegetarian as `是否素食`,
                            allergens as `过敏源`
                        FROM menu.menu_items 
-                       WHERE is_featured=1""")
-        result = cursor.fetchall()
-        return result
+                       WHERE is_featured=1"""))
+        return result.mappings().fetchall()
 
 
 @tool
@@ -115,28 +112,20 @@ def make_reservation(
     :param other_comments:str,其他备注
     """
     try:
-        with pymysql.connect(
-            host=os.getenv("MYSQL_HOST"),
-            user=os.getenv("MYSQL_USER"),
-            password=os.getenv("MYSQL_PASSWORD"),
-            database=os.getenv("MYSQL_DATABASE"),
-            charset=os.getenv("MYSQL_CHARSET"),
-            port=int(os.getenv("MYSQL_PORT")),
-        ) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                           INSERT INTO reservation_order(num_people,num_children,arrival_time,seat_preference,main_dish_preference,other_comments)
-                           values (%s,%s,%s,%s,%s,%s)
-                            """,
-                (
-                    num_people,
-                    num_children,
-                    arrival_time,
-                    seat_preference,
-                    main_dish_preference,
-                    other_comments,
-                ),
+        with _engine.connect() as conn:
+            conn.execute(
+                text("""
+                            INSERT INTO reservation_order(num_people,num_children,arrival_time,seat_preference,main_dish_preference,other_comments)
+                            values (:num_people, :num_children, :arrival_time, :seat_preference, :main_dish_preference, :other_comments)
+                            """),
+                {
+                    "num_people": num_people,
+                    "num_children": num_children,
+                    "arrival_time": arrival_time,
+                    "seat_preference": seat_preference,
+                    "main_dish_preference": main_dish_preference,
+                    "other_comments": other_comments,
+                },
             )
             conn.commit()  # 提交事务，conn.rollback() 回滚事务
             return "座位预定成功！"
@@ -322,4 +311,17 @@ async def stream_response(user_query: str, session_id):
 
 if __name__ == "__main__":
     # asyncio.run(test_agent())
-    asyncio.run(stream_response("你们这有什么特色菜可推荐", "session_001"))
+    # asyncio.run(stream_response("你们这有什么特色菜可推荐", "session_001"))
+    # result = search_featured_dish.invoke({})
+    # print(result)
+    result = make_reservation.invoke(
+        {
+            "num_people": 4,
+            "num_children": 1,
+            "arrival_time": "2026-12-03 18:30:00",
+            "seat_preference": "靠窗",
+            "main_dish_preference": "不吃辣",
+            "other_comments": "需要儿童座椅",
+        }
+    )
+    print(result)
