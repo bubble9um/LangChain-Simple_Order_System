@@ -2,14 +2,17 @@
 实现订餐的智能体开发：
 1. 推荐特色菜:连接 MySQL 数据库
 2. 偏好推荐：连接 Milvus 向量数据库，相似度检索
-- 向量：
-3. 预定
-4. FAQ
-5. 配送服务（拓展）
+- 嵌入模型生成向量、向量存储、相似度检索
+3. 预定：根据用户的信息添加到数据库表中
+4. 导航：调用高德MCP服务
+5. FAQ
+6. 配送服务（拓展）
 """
 
+import asyncio
 import sys
 import os
+import time
 import pymysql
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
@@ -17,7 +20,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 from pathlib import Path
 from dotenv import load_dotenv
 from langchain.tools import tool
-from langchain.messages import HumanMessage, AIMessage
+from langchain.messages import HumanMessage, AIMessage, SystemMessage
+from pydantic import BaseModel, Field
+from langchain_mcp_adapters.client import MultiServerMCPClient
 from utils.milvus_utils import get_embedding, get_client
 
 load_dotenv()
@@ -25,6 +30,7 @@ ROOT_PATH = Path(__file__).resolve().parent.parent  # 获取项目根目录
 sys.path.insert(0, str(ROOT_PATH))
 
 agent = None
+_mcp_tools = None
 
 
 # 从数据库中获取餐厅的特色菜
@@ -68,7 +74,7 @@ def user_flavor_preference(query):
     result = client.search(
         collection_name=os.getenv("MILVUS_COLLECTION"),
         data=[query_vector],
-        ann_field="vector",
+        anns_field="vector",
         output_fields=["text"],
         limit=5,
     )  # 检索向量，从语义层面进行相似度检索
@@ -86,7 +92,81 @@ def user_flavor_preference(query):
         return "在当前库中没有找到和用户喜好相关的菜品"
 
 
-def get_agent():
+class ReservationToolArgsSchema(BaseModel):
+    num_people: int = Field(description="预定的人数")
+    num_children: int = Field(description="预定儿童人数")
+    arrival_time: str = Field(description="到店时间，格式：YYYY-MM-DD HH")
+    seat_preference: str = Field(description="座位偏好")
+    main_dish_preference: str = Field(description="主菜偏好")
+    other_comments: str = Field(description="其他备注")
+
+
+@tool(args_schema=ReservationToolArgsSchema)
+def make_reservation(
+    num_people,
+    num_children,
+    arrival_time,
+    seat_preference,
+    main_dish_preference,
+    other_comments,
+):
+    """根据用户需求预定座位
+    :param num_people:int,预定的人数
+    :param num_children:int,儿童人数
+    :param arrival_time:str,到达时间
+    :param seat_preference:str,座位偏好
+    :param main_dish_preference:str,主菜偏好
+    :param other_comments:str,其他备注
+    """
+    try:
+        with pymysql.connect(
+            host=os.getenv("MYSQL_HOST"),
+            user=os.getenv("MYSQL_USER"),
+            password=os.getenv("MYSQL_PASSWORD"),
+            database=os.getenv("MYSQL_DATABASE"),
+            charset=os.getenv("MYSQL_CHARSET"),
+            port=int(os.getenv("MYSQL_PORT")),
+        ) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                           INSERT INTO reservation_order(num_people,num_children,arrival_time,seat_preference,main_dish_preference,other_comments)
+                           values (%s,%s,%s,%s,%s,%s)
+                            """,
+                (
+                    num_people,
+                    num_children,
+                    arrival_time,
+                    seat_preference,
+                    main_dish_preference,
+                    other_comments,
+                ),
+            )
+            conn.commit()  # 提交事务，conn.rollback() 回滚事务
+            return "座位预定成功！"
+    except Exception as ex:
+        return f"预定失败,错误信息：{str(ex)}"
+
+
+async def get_amap_mcp_tools():
+    """获得高德地图导航工具"""
+    global _mcp_tools
+
+    key = os.getenv("GAODE_KEY")
+    if _mcp_tools is None:
+        _mcp_tools = await MultiServerMCPClient(
+            {
+                "amap-maps": {
+                    "transport": "streamable-http",
+                    "url": f"https://mcp.amap.com/mcp?key={key}",
+                }
+            }
+        ).get_tools()
+
+    return _mcp_tools
+
+
+async def get_agent():
     global agent  # 引用全局变量,单例设计模式：singleton
 
     if agent is None:  # 全局变量目前为空，则创建该对象
@@ -103,8 +183,14 @@ def get_agent():
         ) as f:
             system_prompt = f.read()
 
+        mcp_amap_tools = await get_amap_mcp_tools()
+
         checkpointer = InMemorySaver()
-        all_tools = [search_featured_dish, user_flavor_preference]
+        all_tools = [
+            search_featured_dish,
+            user_flavor_preference,
+            make_reservation,
+        ] + mcp_amap_tools
         agent = create_agent(
             model,
             tools=all_tools,
@@ -114,22 +200,63 @@ def get_agent():
     return agent
 
 
-def test_agent():
-    agent = get_agent()
+async def test_agent():
+    current_date = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+    agent = await get_agent()
     cfg = {"configurable": {"thread_id": "001"}}
-    result = agent.invoke(
+
+    """预定餐厅"""
+    # result1 = agent.invoke(
+    #     {
+    #         "messages": [
+    #             SystemMessage(f"当前时间为：{current_date}"),
+    #             # HumanMessage("我喜欢吃川菜，请问你们餐厅有什么推荐吗"),
+    #             HumanMessage(
+    #                 "请帮我预定一下明天下午的座位，总共5个大人，以为小朋友，大概下午4点到点，喜欢靠窗，口味偏清淡"
+    #             ),
+    #         ],
+    #     },
+    #     config=cfg,
+    # )
+    # print_info(result1)
+    #
+    # result2 = agent.invoke(
+    #     {
+    #         "messages": [
+    #             HumanMessage("我确认以上的信息，请帮我预定！"),
+    #         ],
+    #     },
+    #     config=cfg,
+    # )
+    # print_info(result2)
+
+    """规划路线导航"""
+    # ainvoke因为调用的工具存在异步过程
+    result = await agent.ainvoke(
         {
-            "messages": [HumanMessage("我喜欢吃川菜，请问你们餐厅有什么推荐吗")],
+            "messages": [
+                HumanMessage("我现在在中山公园，帮我规划一下如何去你们餐厅"),
+            ],
         },
         config=cfg,
     )
     print(result["messages"][-1].content)
+    print_info(result)
+
+
+def print_info(result):
+    """
+    打印模型调用的信息，包括Token消耗和工具调用情况
+    参数:
+        result (dict): 包含模型调用结果的字典，其中包含messages键
+    """
 
     # 统计 Token 的消耗
     total_input_tokens = 0  # 输入的总token
     total_output_tokens = 0  # 输出的总token
     total_tokens = 0  # 总token=输入+输出
     model_calls = 0  # 模型调用的次数
+
     for msg in result["messages"]:
         if isinstance(msg, AIMessage):
             model_calls = model_calls + 1
@@ -156,4 +283,4 @@ def test_agent():
 
 
 if __name__ == "__main__":
-    test_agent()
+    asyncio.run(test_agent())
