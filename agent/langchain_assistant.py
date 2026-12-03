@@ -17,7 +17,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from pathlib import Path
 from dotenv import load_dotenv
 from langchain.tools import tool
-from langchain.messages import HumanMessage
+from langchain.messages import HumanMessage, AIMessage
 from utils.milvus_utils import get_embedding, get_client
 
 load_dotenv()
@@ -124,6 +124,35 @@ def test_agent():
         config=cfg,
     )
     print(result["messages"][-1].content)
+
+    # 统计 Token 的消耗
+    total_input_tokens = 0  # 输入的总token
+    total_output_tokens = 0  # 输出的总token
+    total_tokens = 0  # 总token=输入+输出
+    model_calls = 0  # 模型调用的次数
+    for msg in result["messages"]:
+        if isinstance(msg, AIMessage):
+            model_calls = model_calls + 1
+
+            usage = msg.usage_metadata or {}
+            inputs_tokens = usage.get("input_tokens", 0)
+            output_tokens = usage.get("output_tokens", 0)
+            current_tokens = usage.get("total_tokens", 0)
+
+            total_input_tokens += inputs_tokens
+            total_output_tokens += output_tokens
+            total_tokens += current_tokens
+            print(
+                f"模型调用了{model_calls}次，总共消耗了{total_tokens}个token，其中输入了{total_input_tokens}个token，输出了{total_output_tokens}个token"
+            )
+
+            if msg.tool_calls:
+                print(f"调用了工具：{msg.tool_calls}")
+
+    print("\n========= Token 消耗总计 ==========")
+    print(
+        f"模型调用了{model_calls}次，总共消耗了{total_tokens}个token，其中输入了{total_input_tokens}个token，输出了{total_output_tokens}个token"
+    )
 
 
 if __name__ == "__main__":
