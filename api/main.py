@@ -4,6 +4,7 @@
 """
 
 from difflib import SequenceMatcher
+
 from fastapi import FastAPI
 from pymysql.cursors import DictCursor
 from starlette.responses import StreamingResponse
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field
 from utils.redis_utils import get_redis_client
 import re, pymysql, os
 from dotenv import load_dotenv
+from typing import List
 
 load_dotenv()
 app = FastAPI()
@@ -29,17 +31,43 @@ class ChatRequest(BaseModel):
     query: str = Field(..., description="用户输入的问题")
 
 
-# FAQ格式
+# 菜单
+class MenuItem(BaseModel):
+    id: int
+    dish_name: str
+    price: float
+    formatted_price: str
+    description: str
+    category: str
+    spice_level: int
+    spice_text: str
+    flavor: str
+    main_ingredients: str
+    cooking_method: str
+    is_vegetarian: bool
+    allergens: str
+    is_available: bool
+
+
+# FAQ响应格式
 class FaqResponse(BaseModel):
     success: bool = Field(..., description="是否成功")
     query: str = Field(..., description="用户输入的问题")
     suggestions: list = Field(..., description="FAQ建议列表")
 
 
-# 预定格式
+# 预定响应格式
 class ReservationResponse(BaseModel):
     success: bool = Field(..., description="是否成功")
     reservations: list = Field(..., description="预定列表")
+
+
+# 菜单响应格式
+class MenuResponse(BaseModel):
+    success: bool = Field(..., description="是否成功")
+    menu_items: List[MenuItem] = Field(..., description="菜单列表")
+    count: int = Field(..., description="菜品数")
+    message: str = Field(..., description="响应消息")
 
 
 @app.post("/chat")
@@ -133,3 +161,63 @@ def reservation_endpoint(limit: int = 1):
                           """)
             result = cursor.fetchall()
         return ReservationResponse(success=True, reservations=result[:limit])
+
+
+@app.get("/menu/list", response_model=MenuResponse)
+def menu_endpoint():
+    """
+    获取菜单信息
+    :return:
+    """
+    with pymysql.connect(
+        host=os.getenv("MYSQL_HOST"),
+        user=os.getenv("MYSQL_USER"),
+        password=os.getenv("MYSQL_PASSWORD"),
+        database=os.getenv("MYSQL_DATABASE"),
+        charset=os.getenv("MYSQL_CHARSET"),
+        port=int(os.getenv("MYSQL_PORT")),
+    ) as conn:
+        with conn.cursor(DictCursor) as cursor:
+            cursor.execute("""
+                           SELECT 
+                               id,
+                               dish_name,
+                               price, 
+                               description,
+                               category,
+                               spice_level,
+                               flavor,
+                               main_ingredients,
+                               cooking_method,
+                               is_vegetarian,
+                               allergens,
+                               is_available
+                           FROM menu.menu_items 
+                           WHERE is_available = 1
+                           """)
+            results = cursor.fetchall()
+            item_list = []
+            for result in results:
+                spice_levels = {0: "不辣", 1: "微辣", 2: "中辣", 3: "重辣"}
+                spice_text = spice_levels.get(result["spice_level"], "未知")
+                item = MenuItem(
+                    id=result["id"],
+                    dish_name=result["dish_name"],
+                    price=result["price"],
+                    formatted_price=f"¥{result['price']:.2f}",
+                    description=result["description"],
+                    category=result["category"],
+                    spice_level=result["spice_level"],
+                    spice_text=spice_text,
+                    flavor=result["flavor"],
+                    main_ingredients=result["main_ingredients"],
+                    cooking_method=result["cooking_method"],
+                    is_vegetarian=result["is_vegetarian"],
+                    allergens=result["allergens"],
+                    is_available=result["is_available"],
+                )
+                item_list.append(item)
+
+        return MenuResponse(
+            success=True, menu_items=item_list, count=len(item_list), message="success"
+        )
