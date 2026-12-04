@@ -295,7 +295,6 @@ async def stream_response(user_query: str, session_id):
     接收来自用户的需求，调用 agent 实现流式输出
     :param user_query: 用户的问题
     :param session_id: 会话id
-    :return:
     """
     agent = await get_agent()
     current_date = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
