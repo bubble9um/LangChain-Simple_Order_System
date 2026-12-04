@@ -3,10 +3,19 @@
 """
 
 from redis import Redis
-import os
+import os, re
 from dotenv import load_dotenv
+from difflib import SequenceMatcher
 
 load_dotenv()
+
+# 定义正则表达式，用于移除文本中的标点符号
+_PUNCT_RE = re.compile(r"[\s,，。.!！？?;；:：'\"“”‘’（）()\[\]【】<>《》、/\\|_\-]+")
+
+
+# 对文本进行清洗的函数：
+def _normalize_text(text: str) -> str:
+    return _PUNCT_RE.sub("", (text or "").strip())
 
 
 def redis_command_demo1():
@@ -69,5 +78,48 @@ def redis_command_demo2():
     print(results)
 
 
+def faq_search(query: str):
+    """
+    基于 Redis 实现“字符串”的相似度匹配
+    :param query:
+    :return:
+    """
+    # 将所有的 FAQ 查询出来
+    client = Redis(host=os.getenv("REDIS_HOST"), decode_responses=True)
+    faq_ids = client.smembers("faq_id")  # 获取所有faq的id
+    full_keys = [f"faq:item:{id}" for id in faq_ids]  # 获取所有faq的key
+    all_faqs = []
+    for key in full_keys:
+        item = client.hgetall(key)  # 获取faq的question
+        all_faqs.append(item)
+    # print(all_faqs)
+
+    scores_list = []
+    for faq in all_faqs:
+        q = _normalize_text(query)
+        f = _normalize_text(faq["question"])
+
+        # 1. 计算顺序有多少是一致的
+        r1 = SequenceMatcher(None, q, f).ratio()
+
+        # 2. 计算字符有多少是一样的
+        a = set(list(q))
+        b = set(list(f))
+        r2 = len(a.intersection(b)) / len(a.union(b))
+
+        # 3. 计算是否存在包含关系
+        b = 0
+        if q in f or f in q:
+            b = 0.5
+        score = r1 * 0.6 + r2 * 0.4 + b
+        scores_list.append((score, faq))
+
+    # 根据的分进行排序
+    scores_list.sort(key=lambda x: x[0], reverse=True)
+    limit = 2  # 只取得分最高的前2个
+    print(scores_list[:limit])
+
+
 if __name__ == "__main__":
-    redis_command_demo2()
+    # redis_command_demo2()
+    faq_search("什么")

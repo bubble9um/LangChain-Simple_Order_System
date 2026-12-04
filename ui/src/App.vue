@@ -313,7 +313,7 @@ export default {
       }
       faqSuggestLoading.value = true
       try {
-        const res = await faqAPI.suggest(q, 6)
+        const res = await faqAPI.suggest(q, 2)
         const items = Array.isArray(res?.suggestions) ? res.suggestions : []
         faqSuggestions.value = items
       } catch (e) {

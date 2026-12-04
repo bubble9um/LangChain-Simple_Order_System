@@ -124,7 +124,7 @@ export const menuAPI = {
 
 // 固定问题/FAQ 推荐
 export const faqAPI = {
-  suggest: async (query, limit = 5) => {
+  suggest: async (query, limit = 2) => {
     return await api.get('/faq/suggest', {
       params: { query, limit }
     })
