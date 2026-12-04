@@ -5,13 +5,15 @@
 
 from difflib import SequenceMatcher
 from fastapi import FastAPI
+from pymysql.cursors import DictCursor
 from starlette.responses import StreamingResponse
 from agent.langchain_assistant import stream_response
 from pydantic import BaseModel, Field
 from utils.redis_utils import get_redis_client
-import re
-from typing import List
+import re, pymysql, os
+from dotenv import load_dotenv
 
+load_dotenv()
 app = FastAPI()
 
 # 定义正则表达式，用于移除文本中的标点符号
@@ -27,10 +29,17 @@ class ChatRequest(BaseModel):
     query: str = Field(..., description="用户输入的问题")
 
 
+# FAQ格式
 class FaqResponse(BaseModel):
     success: bool = Field(..., description="是否成功")
     query: str = Field(..., description="用户输入的问题")
     suggestions: list = Field(..., description="FAQ建议列表")
+
+
+# 预定格式
+class ReservationResponse(BaseModel):
+    success: bool = Field(..., description="是否成功")
+    reservations: list = Field(..., description="预定列表")
 
 
 @app.post("/chat")
@@ -94,3 +103,33 @@ def faq_endpoint(query: str, limit: int):
     return FaqResponse(
         success=True, query=query, suggestions=[faq for _, faq in top_faq]
     )
+
+
+@app.get("/reservation/list", response_model=ReservationResponse)
+def reservation_endpoint(limit: int = 1):
+    """
+    获取预定信息
+    :param limit:
+    """
+    with pymysql.connect(
+        host=os.getenv("MYSQL_HOST"),
+        user=os.getenv("MYSQL_USER"),
+        password=os.getenv("MYSQL_PASSWORD"),
+        database=os.getenv("MYSQL_DATABASE"),
+        charset=os.getenv("MYSQL_CHARSET"),
+        port=int(os.getenv("MYSQL_PORT")),
+    ) as conn:
+        with conn.cursor(DictCursor) as cursor:
+            cursor.execute("""
+                          SELECT
+                               id,
+                               num_people,
+                               num_children,
+                               arrival_time,
+                               seat_preference,
+                               main_dish_preference,
+                               other_comments
+                           FROM menu.reservation_order
+                          """)
+            result = cursor.fetchall()
+        return ReservationResponse(success=True, reservations=result[:limit])
