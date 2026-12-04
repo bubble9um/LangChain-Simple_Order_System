@@ -77,3 +77,26 @@ SQLALchemy也是python中操作mysql数据库的框架，支持直接使用SQL�
 engine = create_engine(
     "mysql+pymysql://root:123456@localhost:3306/menu?charset=utf8mb4",
 )
+
+
+## 五、Redis
+中文参考地址：https://redis.com.cn/tutorial.html
+
+Redis 是开源的内存数据结构服务器，可用作缓存、数据库和消息中间件。它将数据保存在内存中，并提供持久化、复制、哨兵和集群等能力，适合需要低延迟读写、灵活数据结构或实时消息处理的场景。
+
+Redis 可以用来做什么
+常见用途包括：
+- 缓存：保存数据库查询结果、页面片段或计算结果，并通过过期时间控制缓存生命周期。
+- 会话与临时状态：存储登录会话、验证码和短期令牌。
+- 计数与限流：利用 INCR、EXPIRE 等命令实现计数器、访问频率限制和配额控制。
+- 排行榜与范围查询：使用有序集合按分数排序和检索。
+- 任务与事件处理：使用列表、Stream 或发布订阅传递任务和事件。不同方案的持久性、确认机制和消费语义不同，需要按业务要求选择。
+
+支持的数据类型
+Redis 支持多种数据类型，每种类型都有对应的专用命令：
+- 字符串（String）：保存字节序列，也可用于计数器和位操作。 set name zhangsan
+- 哈希（Hash）：保存字段与值的映射，适合表示对象属性。 hset user name zhangsan age 18  == user={name:"zhangsan", "age":18}
+- 列表（List）：按插入顺序保存元素，支持两端操作和阻塞读取。 lpush user zhangsan lpush user lisi
+- 集合（Set）：保存不重复成员，支持交集、并集和差集。 sadd user zhangsan sadd user lisi
+- 有序集合（Sorted Set）：为成员关联分数，支持排名和范围查询。 zadd user 1 zhangsan zadd user 2 lisi
+
