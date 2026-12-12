@@ -4,12 +4,14 @@
 """
 
 from difflib import SequenceMatcher
-
+from functools import lru_cache
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from pymysql.cursors import DictCursor
 from starlette.responses import StreamingResponse
 from agent.langchain_assistant import stream_response
 from pydantic import BaseModel, Field
+from utils.gaode_utils import compare_distance, get_location
 from utils.redis_utils import get_redis_client
 import re, pymysql, os
 from dotenv import load_dotenv
@@ -21,6 +23,9 @@ app = FastAPI()
 # 定义正则表达式，用于移除文本中的标点符号
 _PUNCT_RE = re.compile(r"[\s,，。.!！？?;；:：'\"“”‘’（）()\[\]【】<>《》、/\\|_\-]+")
 
+# 餐厅(配送起点)地址
+RESTAURANT_ADDRESS = "上海市黄浦区人民广场中财国际"
+
 
 # 对文本进行清洗的函数：
 def _normalize_text(text: str) -> str:
@@ -29,6 +34,23 @@ def _normalize_text(text: str) -> str:
 
 class ChatRequest(BaseModel):
     query: str = Field(..., description="用户输入的问题")
+
+
+# 配送入参格式
+class DeliveryRequest(BaseModel):
+    travel_mode: str = Field(..., description="出行方式：1-骑行 2-驾车 3-直线距离")
+    address: str = Field(..., description="配送地址")
+
+
+# 配送响应格式
+class DeliveryResponse(BaseModel):
+    success: bool = Field(..., description="是否成功")
+    address: str = Field(..., description="配送地址")
+    distance_km: float = Field(..., description="配送距离（公里）")
+    duration_min: int = Field(..., description="配送时间（分钟）")
+    in_range: bool = Field(..., description="是否在配送范围内")
+    travel_mode: str = Field(..., description="配送方式：骑行/驾车/直线")
+    message: str = Field(..., description="响应消息:是否在配送范围内")
 
 
 # 菜单
@@ -221,3 +243,24 @@ def menu_endpoint():
         return MenuResponse(
             success=True, menu_items=item_list, count=len(item_list), message="success"
         )
+
+
+@lru_cache(maxsize=1)
+def get_restaurant_location():
+    """获取餐厅(配送起点)的经纬度，进程内只解析一次"""
+    return get_location(RESTAURANT_ADDRESS)
+
+
+@app.post("/api/delivery", response_model=DeliveryResponse)
+def delivery_endpoint(request: DeliveryRequest):
+    """
+    获取配送信息
+    :param request: 配送地址、出行方式(1-骑行 2-驾车 3-直线距离)
+    :return: 配送信息
+    """
+    try:
+        start = get_restaurant_location()  # 餐厅(配送起点)经纬度
+        end = get_location(request.address)  # 配送地址经纬度
+        return compare_distance(start, end, request.address, request.travel_mode)
+    except Exception:
+        return JSONResponse({"success": False, "message": "地址无法解析，请重新输入"})

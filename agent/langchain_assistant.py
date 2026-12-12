@@ -162,12 +162,18 @@ async def get_amap_mcp_tools():
     return _mcp_tools
 
 
+@tool
+def get_delivery_info_from_gaode_mcp(address: str, travel_mode: int):
+    """根据高德地图导航工具获取配送信息并返回消息给Agent进行输出"""
+    # TODO:在对话中接收"能送到XX吗？"类问题，Agent 调用高德地图工具自动回答
+
+
 async def get_agent():
     global agent  # 引用全局变量,单例设计模式：singleton
 
     if agent is None:  # 全局变量目前为空，则创建该对象
         model = init_chat_model(
-            model="openai:qwen3.7-flash",
+            model="openai:qwen3.8-flash",
             base_url=os.getenv("DASHSCOPE_BASE_URL"),
             api_key=os.getenv("DASHSCOPE_API_KEY"),
         )
@@ -186,6 +192,7 @@ async def get_agent():
             search_featured_dish,
             user_flavor_preference,
             make_reservation,
+            # TODO:添加配送工具
         ] + mcp_amap_tools
         agent = create_agent(
             model,

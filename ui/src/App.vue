@@ -100,6 +100,85 @@
           <!-- 右侧：功能区域 -->
           <el-col :span="14">
 
+            <!-- 配送查询 -->
+            <el-card class="delivery-card" shadow="hover">
+              <template #header>
+                <div class="card-header">
+                  <span>🚚 配送查询</span>
+                </div>
+              </template>
+
+              <div class="delivery-body">
+                <div class="delivery-form">
+                  <el-input
+                    v-model="deliveryAddress"
+                    placeholder="请输入配送地址，如：上海市浦东新区陆家嘴"
+                    clearable
+                    class="delivery-address-input"
+                    @keyup.enter="checkDelivery"
+                  >
+                    <template #prepend>📍 地址</template>
+                  </el-input>
+
+                  <div class="delivery-actions">
+                    <div class="delivery-mode-select">
+                      <span class="mode-label">出行方式：</span>
+                      <el-radio-group v-model="travelMode" size="small">
+                        <el-radio-button value="1">🚴 骑行</el-radio-button>
+                        <el-radio-button value="2">🚗 驾车</el-radio-button>
+                        <el-radio-button value="3">📏 直线</el-radio-button>
+                      </el-radio-group>
+                    </div>
+                    <el-button
+                      type="primary"
+                      @click="checkDelivery"
+                      :loading="deliveryLoading"
+                      :disabled="!deliveryAddress.trim()"
+                    >
+                      {{ deliveryLoading ? '查询中...' : '查询配送范围' }}
+                    </el-button>
+                  </div>
+                </div>
+
+                <!-- 配送结果 -->
+                <div v-if="deliveryResponse" class="delivery-result">
+                  <el-divider />
+                  <div class="delivery-result-content" :class="{ 'in-range': deliveryResponse.in_range, 'out-of-range': !deliveryResponse.in_range }">
+                    <div class="result-header">
+                      <span class="result-icon">{{ deliveryResponse.in_range ? '✅' : '❌' }}</span>
+                      <span class="result-status">{{ deliveryResponse.in_range ? '在配送范围内' : '超出配送范围' }}</span>
+                    </div>
+                    <div class="result-details">
+                      <div class="result-item">
+                        <span class="result-label">解析地址</span>
+                        <span class="result-value">{{ deliveryResponse.resolved_address || deliveryResponse.address }}</span>
+                      </div>
+                      <div class="result-item">
+                        <span class="result-label">出行方式</span>
+                        <span class="result-value">{{ deliveryResponse.travel_mode }}</span>
+                      </div>
+                      <div class="result-item">
+                        <span class="result-label">距离</span>
+                        <span class="result-value highlight">{{ deliveryResponse.distance_km }} 公里</span>
+                      </div>
+                      <div class="result-item" v-if="deliveryResponse.duration_min != null">
+                        <span class="result-label">预计耗时</span>
+                        <span class="result-value highlight">{{ deliveryResponse.duration_min }} 分钟</span>
+                      </div>
+                    </div>
+                    <div class="result-message" v-if="deliveryResponse.message">
+                      {{ deliveryResponse.message }}
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 配送错误提示 -->
+                <div v-if="deliveryError" class="delivery-error">
+                  <el-alert :title="deliveryError" type="error" :closable="true" show-icon @close="deliveryError = ''" />
+                </div>
+              </div>
+            </el-card>
+
             <!-- 预订信息 -->
             <el-card class="reservation-card" shadow="hover">
               <template #header>
@@ -134,7 +213,7 @@
             </el-card>
 
 
-            
+
             <!-- 菜品列表 -->
             <el-card class="menu-card" shadow="hover">
               <template #header>
@@ -144,7 +223,7 @@
                   <el-button type="text" @click="loadMenuItems" :loading="menuLoading">刷新</el-button>
                 </div>
               </template>
-              
+
               <div class="menu-container">
                  <el-alert
                    v-if="menuError"
@@ -158,7 +237,7 @@
                  <div v-if="menuLoading" class="loading-state">
                     <el-skeleton :rows="5" animated />
                  </div>
-                 
+
                  <div v-else-if="menuItems.length > 0" class="menu-grid">
                     <div
                       v-for="item in menuItems"
@@ -216,6 +295,9 @@ export default {
     const travelMode = ref("2")
     const deliveryResponse = ref(null)
     const deliveryLoading = ref(false)
+    const deliveryError = ref('')
+
+    const travelModeMap = { "1": "骑行", "2": "驾车", "3": "直线距离" }
 
     // 菜单相关
     const menuItems = ref([])
@@ -338,7 +420,7 @@ export default {
     // 发送消息
     const sendChatQuery = async () => {
       if (!chatQuery.value.trim() || chatLoading.value) return
-      
+
       const query = chatQuery.value
       faqSuggestions.value = []
       chatMessages.value.push({ role: 'user', content: query })
@@ -403,7 +485,7 @@ export default {
         (error) => {
           console.error('Chat error:', error)
           chatLoading.value = false
-          
+
           if (!hasCreatedMessage) {
             chatMessages.value.push({ role: 'assistant', content: '' })
             hasCreatedMessage = true
@@ -422,11 +504,24 @@ export default {
     const checkDelivery = async () => {
       if (!deliveryAddress.value.trim()) return
       deliveryLoading.value = true
+      deliveryError.value = ''
+      deliveryResponse.value = null
       try {
         const response = await deliveryAPI.checkRange(deliveryAddress.value, travelMode.value)
-        deliveryResponse.value = response
+        // 格式化响应数据
+        deliveryResponse.value = {
+          ...response,
+          travel_mode: travelModeMap[travelMode.value] || '驾车',
+          distance_km: response.distance_km != null ? Number(response.distance_km).toFixed(1) : '--',
+          duration_min: response.duration_min != null ? response.duration_min : null,
+          resolved_address: response.resolved_address || response.address
+        }
+        if (!response.success) {
+          deliveryError.value = response.message || '查询失败，请稍后再试'
+        }
       } catch (e) {
-        // 错误处理
+        deliveryResponse.value = null
+        deliveryError.value = e?.message || '配送查询失败，请检查网络连接'
       } finally {
         deliveryLoading.value = false
       }
@@ -585,13 +680,14 @@ export default {
       faqSuggestLoading,
       selectFaqSuggestion,
       faqSuggestionsVisible: computed(() => !faqSuggestLoading.value && faqSuggestions.value.length > 0),
-      
+
       deliveryAddress,
       travelMode,
       deliveryResponse,
       deliveryLoading,
+      deliveryError,
       checkDelivery,
-      
+
       menuItems,
       menuLoading,
       menuError,
@@ -811,6 +907,138 @@ body {
 @keyframes bounce {
   0%, 80%, 100% { transform: scale(0); }
   40% { transform: scale(1); }
+}
+
+/* 配送查询卡片 */
+.delivery-card {
+  height: auto;
+  margin-bottom: 20px;
+}
+
+.delivery-card .el-card__body {
+  padding: 20px;
+}
+
+.delivery-body {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.delivery-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.delivery-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.delivery-mode-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mode-label {
+  font-size: 13px;
+  color: #606266;
+  white-space: nowrap;
+}
+
+/* 配送结果 */
+.delivery-result {
+  animation: fadeInUp 0.3s ease;
+}
+
+.delivery-result-content {
+  padding: 15px;
+  border-radius: 10px;
+  background: #fafafa;
+}
+
+.delivery-result-content.in-range {
+  border-left: 4px solid #67C23A;
+  background: #f0f9eb;
+}
+
+.delivery-result-content.out-of-range {
+  border-left: 4px solid #F56C6C;
+  background: #fef0f0;
+}
+
+.result-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.result-icon {
+  font-size: 20px;
+}
+
+.result-status {
+  color: #303133;
+}
+
+.result-details {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.result-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.result-label {
+  font-size: 12px;
+  color: #909399;
+}
+
+.result-value {
+  font-size: 14px;
+  color: #303133;
+  font-weight: 500;
+}
+
+.result-value.highlight {
+  color: #409EFF;
+  font-weight: 600;
+}
+
+.result-message {
+  margin-top: 10px;
+  padding: 8px 12px;
+  background: rgba(255,255,255,0.7);
+  border-radius: 6px;
+  font-size: 13px;
+  color: #606266;
+}
+
+.delivery-error {
+  margin-top: 5px;
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 /* 功能区布局 */

@@ -2,7 +2,7 @@
 .env
 .env.local
 models/*
-ui/node_moduls/*
+ui/node_modules/*
 ui/dist/*
 # JetBrains IDE 配置
 .idea/
