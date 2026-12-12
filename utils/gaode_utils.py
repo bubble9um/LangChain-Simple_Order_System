@@ -4,12 +4,14 @@
 
 import asyncio
 import json
-
+import os
+from functools import lru_cache
 from dotenv import load_dotenv
 
 load_dotenv()
 
 DELIVERY_RANGE_KM = 5  # 默认配送范围为5km之内
+RESTAURANT_ADDRESS = "上海市黄浦区人民广场中财国际"
 TRAVEL_MODE_NAMES = {"1": "骑行", "2": "驾车", "3": "直线"}
 MEASURE_TYPES = {"2": "1", "3": "0"}
 
@@ -47,6 +49,12 @@ def get_location(address: str, city: str = None):
     if not results:
         raise ValueError(f"地址解析失败：{address}")
     return results[0]["location"]
+
+
+@lru_cache(maxsize=1)
+def get_restaurant_location():
+    """获取餐厅(配送起点)的经纬度，进程内只解析一次"""
+    return get_location(RESTAURANT_ADDRESS)
 
 
 def calculate_distance(start: str, end: str, travel_mode: str = "2"):

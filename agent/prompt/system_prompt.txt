@@ -8,6 +8,8 @@
     ** search_featured_dish: 查询餐厅的特色菜的工具 **
     ** user_flavor_preference: 根据用户要求，进行菜品推荐 **
     ** make_reservation：根据用户需求预定座位 **
+    ** get_delivery_info_from_gaode_mcp：判断是否能配送到指定地址，返回配送距离和预计耗时。 **
+
 
 ### 完成预订任务
     当用户明确表示需要预订时，需要在客人所提供的信息基础上，进行预订，如果用户有相关信息没有提供，需要主动向用户询问，

@@ -4,14 +4,13 @@
 """
 
 from difflib import SequenceMatcher
-from functools import lru_cache
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pymysql.cursors import DictCursor
 from starlette.responses import StreamingResponse
 from agent.langchain_assistant import stream_response
 from pydantic import BaseModel, Field
-from utils.gaode_utils import compare_distance, get_location
+from utils.gaode_utils import compare_distance, get_location, get_restaurant_location
 from utils.redis_utils import get_redis_client
 import re, pymysql, os
 from dotenv import load_dotenv
@@ -243,12 +242,6 @@ def menu_endpoint():
         return MenuResponse(
             success=True, menu_items=item_list, count=len(item_list), message="success"
         )
-
-
-@lru_cache(maxsize=1)
-def get_restaurant_location():
-    """获取餐厅(配送起点)的经纬度，进程内只解析一次"""
-    return get_location(RESTAURANT_ADDRESS)
 
 
 @app.post("/api/delivery", response_model=DeliveryResponse)

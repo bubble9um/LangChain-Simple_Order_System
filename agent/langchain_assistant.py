@@ -10,20 +10,23 @@
 """
 
 import os, sys, time, pymysql, asyncio, json
+from pathlib import Path
+
+ROOT_PATH = Path(__file__).resolve().parent.parent  # 获取项目根目录
+sys.path.insert(0, str(ROOT_PATH))  # 需放在项目内模块导入之前，否则直接运行本文件时会找不到utils、agent包
+
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
 from langgraph.checkpoint.memory import InMemorySaver
-from pathlib import Path
 from dotenv import load_dotenv
 from langchain.tools import tool
 from langchain.messages import HumanMessage, AIMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel, Field
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from utils.milvus_utils import get_embedding, get_client
+from utils.gaode_utils import compare_distance, get_location, get_restaurant_location
 
 load_dotenv()
-ROOT_PATH = Path(__file__).resolve().parent.parent  # 获取项目根目录
-sys.path.insert(0, str(ROOT_PATH))
 
 agent = None
 _mcp_tools = None
@@ -163,10 +166,22 @@ async def get_amap_mcp_tools():
 
 
 @tool
-def get_delivery_info_from_gaode_mcp(address: str, travel_mode: int):
-    """根据高德地图导航工具获取配送信息并返回消息给Agent进行输出"""
-    # TODO:在对话中接收"能送到XX吗？"类问题，Agent 调用高德地图工具自动回答
-
+def get_delivery_info_from_gaode_mcp(address: str, travel_mode: str = "2"):
+    """判断是否能配送到指定地址
+    :param address: 用户要配送到的地址，如：上海市浦东新区陆家嘴环路1000号
+    :param travel_mode: 出行方式：1-骑行 2-驾车 3-直线距离，默认驾车
+    """
+    try:
+        start = get_restaurant_location()  # 餐厅(配送起点)经纬度
+        end = get_location(address)  # 配送地址经纬度
+        result = compare_distance(start, end, address, travel_mode)
+        return (
+            f"配送地址：{result['address']}；出行方式：{result['travel_mode']}；"
+            f"距离餐厅约{result['distance_km']}公里；"
+            f"预计耗时{result['duration_min']}分钟；{result['message']}。"
+        )
+    except Exception:
+        return f"地址“{address}”无法解析，请提供更准确的配送地址。"
 
 async def get_agent():
     global agent  # 引用全局变量,单例设计模式：singleton
@@ -192,7 +207,7 @@ async def get_agent():
             search_featured_dish,
             user_flavor_preference,
             make_reservation,
-            # TODO:添加配送工具
+            get_delivery_info_from_gaode_mcp,
         ] + mcp_amap_tools
         agent = create_agent(
             model,
@@ -237,16 +252,28 @@ async def test_agent():
 
     """规划路线导航"""
     # ainvoke因为调用的工具存在异步过程
-    result = await agent.ainvoke(
+    # result = await agent.ainvoke(
+    #     {
+    #         "messages": [
+    #             HumanMessage("我现在在中山公园，帮我规划一下如何去你们餐厅"),
+    #         ],
+    #     },
+    #     config=cfg,
+    # )
+    # print(result["messages"][-1].content)
+    # print_info(result)
+    
+    """判断是否能配送到指定地址"""
+    result = agent.invoke(
         {
             "messages": [
-                HumanMessage("我现在在中山公园，帮我规划一下如何去你们餐厅"),
+                HumanMessage("是否能配送到上海市浦东新区陆家嘴环路1000号"),
             ],
         },
         config=cfg,
     )
     print(result["messages"][-1].content)
-    print_info(result)
+
 
 
 def print_info(result):
@@ -328,4 +355,5 @@ async def stream_response(user_query: str, session_id):
 
 if __name__ == "__main__":
     # asyncio.run(test_agent())
-    asyncio.run(stream_response("你们这有什么特色菜可推荐", "session_001"))
+    # asyncio.run(stream_response("你们这有什么特色菜可推荐", "session_001"))
+    asyncio.run(test_agent())
